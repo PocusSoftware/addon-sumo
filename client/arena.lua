@@ -8,18 +8,45 @@ local MAX_ARENA_BLOCKS <const> = 400
 ---@type integer[]
 local arenaBlocks = {}
 
+local generation = 0
+local active = false
+local loading = false
+---@type integer
+local model <const> = joaat(ARENA.model) & 0xFFFFFFFF
+
+local function releaseArena()
+    generation = generation + 1
+    active = false
+    if loading then
+        SetModelAsNoLongerNeeded(model)
+        loading = false
+    end
+    for i = #arenaBlocks, 1, -1 do
+        if DoesEntityExist(arenaBlocks[i]) then DeleteEntity(arenaBlocks[i]) end
+        arenaBlocks[i] = nil
+    end
+end
+
 local function buildArena()
-    ---@type integer
-    local model = joaat(ARENA.model) & 0xFFFFFFFF
+    local id = generation
     if not IsModelInCdimage(model) then
         print(('sumo arena model %s does not exist'):format(ARENA.model))
         return
     end
 
+    loading = true
     RequestModel(model)
+    local deadline = GetGameTimer() + 10000
     while not HasModelLoaded(model) do
+        if GetGameTimer() >= deadline then
+            releaseArena()
+            print(('sumo arena model %s timed out'):format(ARENA.model))
+            return
+        end
         Wait(0)
+        if id ~= generation then return end
     end
+    loading = false
 
     local min, max = GetModelDimensions(model)
     local size = max - min
@@ -42,16 +69,21 @@ local function buildArena()
     SetModelAsNoLongerNeeded(model)
 end
 
-CreateThread(buildArena)
+lib.onCache('game', function(game)
+    if not game or (game.mode ~= 'sumo' and game.mode ~= 'sumo_remix') then
+        if active then releaseArena() end
+        return
+    end
+    if active then return end
+    active = true
+    local id = generation
+    CreateThread(function()
+        if id == generation then buildArena() end
+    end)
+end)
 
 AddEventHandler('onResourceStop', function(resource)
-    if resource ~= lib.cache.resource then return end
-
-    for i = 1, #arenaBlocks do
-        if DoesEntityExist(arenaBlocks[i]) then
-            DeleteEntity(arenaBlocks[i])
-        end
-    end
+    if resource == lib.cache.resource then releaseArena() end
 end)
 
 local sumo = require('addons.sumo.shared.components')
